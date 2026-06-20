@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#050506">
+<title>Jarvis — Mentor</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="lock.js"></script>
+<script defer src="topbar.js"></script>
+<style>
+.ai-box{background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.07);border-radius:16px;padding:16px;margin-bottom:14px}
+.ai-tag{font-family:var(--font-mono);font-size:9px;color:var(--success);text-transform:uppercase;letter-spacing:0.1em;margin-bottom:10px;display:flex;align-items:center;gap:6px}
+.ai-tag::before{content:'';width:5px;height:5px;background:var(--success);border-radius:50%;box-shadow:0 0 6px var(--success)}
+.ai-msg{font-size:13.5px;color:var(--text-secondary);line-height:1.65;white-space:pre-wrap}
+.ai-row{display:flex;gap:8px;margin-top:14px}
+.ai-row input{flex:1;font-size:13px;border-radius:11px;padding:11px 14px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)}
+.ai-row input:focus{outline:none;border-color:var(--success)}
+.qbtn{font-size:11px;padding:7px 13px;border-radius:20px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-secondary);cursor:pointer;margin:3px 5px 3px 0}
+.key-setup{text-align:center;padding:10px 0}
+.key-setup input{width:100%;font-size:13px;border-radius:11px;padding:12px 14px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary);margin:12px 0;text-align:center}
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="section-title">Mentor personal</div>
+
+  <div id="key-setup-section" class="card" style="display:none">
+    <div class="key-setup">
+      <i class="ti ti-key" aria-hidden="true" style="font-size:28px;color:var(--success)"></i>
+      <div style="font-size:14px;font-weight:600;margin-top:10px">Configurá tu clave de Anthropic</div>
+      <div class="ms" style="margin-top:6px;line-height:1.6">Se obtiene gratis en console.anthropic.com. Se guarda solo en este navegador — nunca se envía a ningún otro lado.</div>
+      <input type="password" id="apiKeyInput" placeholder="sk-ant-...">
+      <button class="btn-add" style="width:100%" onclick="saveKey()">Guardar clave</button>
+    </div>
+  </div>
+
+  <div id="chat-section" style="display:none">
+    <div style="text-align:right;margin-bottom:10px">
+      <button class="qbtn" onclick="changeKey()"><i class="ti ti-key" aria-hidden="true"></i> Cambiar clave</button>
+    </div>
+    <div class="ai-box">
+      <div class="ai-tag">Jarvis</div>
+      <div class="ai-msg" id="aimsg">Buen día, Sr. Sotomayor. Tengo su perfil completo cargado — físico, finanzas, entrenamiento y hábitos. Pregúnteme lo que necesite.</div>
+    </div>
+    <div class="ai-row">
+      <input type="text" id="aiinput" placeholder="Escribile a Jarvis..." onkeydown="if(event.key==='Enter')askJarvis()">
+      <button class="btn-add" onclick="askJarvis()">Enviar</button>
+    </div>
+    <div style="margin-top:14px">
+      <button class="qbtn" onclick="quickAsk('Cómo voy con mis finanzas este mes?')">Finanzas</button>
+      <button class="qbtn" onclick="quickAsk('Hoy tengo dolor cervical, ajusta mi plan de hoy')">Dolor cervical</button>
+      <button class="qbtn" onclick="quickAsk('Dame consejos para dormir mejor')">Sueño</button>
+      <button class="qbtn" onclick="quickAsk('Qué leo hoy para mejorar mi concentración?')">Qué leer</button>
+    </div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="sync.js"></script>
+<script>
+const todayKey = () => new Date().toISOString().split('T')[0];
+
+function getStoredKey() { return localStorage.getItem('jarvis_anthropic_key') || ''; }
+
+function checkKeyAndRender() {
+  const key = getStoredKey();
+  document.getElementById('key-setup-section').style.display = key ? 'none' : 'block';
+  document.getElementById('chat-section').style.display = key ? 'block' : 'none';
+}
+
+function saveKey() {
+  const val = document.getElementById('apiKeyInput').value.trim();
+  if (!val.startsWith('sk-ant-')) {
+    alert('La clave debe empezar con sk-ant-. Revisá que la copiaste completa.');
+    return;
+  }
+  localStorage.setItem('jarvis_anthropic_key', val);
+  checkKeyAndRender();
+}
+
+function changeKey() {
+  localStorage.removeItem('jarvis_anthropic_key');
+  checkKeyAndRender();
+}
+
+async function askJarvis() {
+  const input = document.getElementById('aiinput');
+  const q = input.value.trim();
+  if (!q) return;
+  input.value = '';
+  const box = document.getElementById('aimsg');
+  box.textContent = 'Procesando...';
+
+  const dayState = await jarvisLoad('day_' + todayKey(), {tasks:[],waterGlasses:0});
+  const currentState = {
+    tasksCompleted: dayState.tasks.filter(t=>t.done).length,
+    totalTasks: dayState.tasks.length,
+    waterGlasses: dayState.waterGlasses
+  };
+
+  const key = getStoredKey();
+  try {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-20250514',
+        max_tokens: 1000,
+        system: buildJarvisSystemPrompt(currentState),
+        messages: [{role: 'user', content: q}]
+      })
+    });
+    const data = await res.json();
+    if (data.error) {
+      box.textContent = 'Error: ' + data.error.message;
+      return;
+    }
+    box.textContent = data.content?.[0]?.text || 'No pude procesar eso, intentá de nuevo.';
+  } catch(e) {
+    box.textContent = 'Error de conexión. Revisá tu internet.';
+  }
+}
+
+function quickAsk(q) {
+  document.getElementById('aiinput').value = q;
+  askJarvis();
+}
+
+checkKeyAndRender();
+</script>
+</body>
+</html>

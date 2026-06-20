@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#050506">
+<title>Jarvis — Comidas</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="lock.js"></script>
+<script defer src="topbar.js"></script>
+<style>
+.meal-cat{margin-bottom:16px}
+.meal-cat-header{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;color:var(--text-secondary)}
+.meal-cat-header i{color:var(--success);font-size:16px}
+.meal-item{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.03);margin-bottom:6px;font-size:12.5px}
+.meal-item-name{flex:1}
+.meal-item-macros{font-family:var(--font-mono);font-size:11px;color:var(--text-tertiary);display:flex;gap:8px}
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="section-title">Macros de hoy</div>
+  <div class="g2">
+    <div class="mc"><div class="ml">Calorías</div><div class="mv" id="sum-cal">0</div><div class="ms">de 2400 kcal</div></div>
+    <div class="mc"><div class="ml">Proteína</div><div class="mv" id="sum-prot">0</div><div class="ms">de 151g</div></div>
+    <div class="mc"><div class="ml">Carbohidratos</div><div class="mv" id="sum-carb">0</div><div class="ms">de 240g</div></div>
+    <div class="mc"><div class="ml">Grasas</div><div class="mv" id="sum-fat">0</div><div class="ms">de 67g</div></div>
+  </div>
+
+  <div class="card">
+    <div class="pb"><div class="pf" id="cal-bar" style="width:0%;background:#F2C063"></div></div>
+    <div class="pb"><div class="pf" id="prot-bar" style="width:0%;background:#6BE3A4"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ti ti-plus" aria-hidden="true"></i> Registrar comida</div>
+    <div class="input-row" style="border:none;padding:0;margin:0 0 8px">
+      <input type="text" id="mealName" placeholder="¿Qué comiste?">
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px">
+      <input type="number" id="mealCal" placeholder="kcal" style="font-size:12px;border-radius:9px;padding:9px 8px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)">
+      <input type="number" id="mealProt" placeholder="prot g" style="font-size:12px;border-radius:9px;padding:9px 8px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)">
+      <input type="number" id="mealCarb" placeholder="carb g" style="font-size:12px;border-radius:9px;padding:9px 8px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)">
+      <input type="number" id="mealFat" placeholder="grasa g" style="font-size:12px;border-radius:9px;padding:9px 8px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)">
+    </div>
+    <select id="mealCategory" style="width:100%;font-size:13px;border-radius:11px;padding:10px 12px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary);margin-bottom:10px">
+    </select>
+    <button class="btn-add" style="width:100%" onclick="addMeal()">+ Agregar comida</button>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ti ti-list" aria-hidden="true"></i> Comidas de hoy</div>
+    <div id="meals-by-category"></div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="sync.js"></script>
+<script>
+const todayKey = () => new Date().toISOString().split('T')[0];
+let meals = [];
+
+document.getElementById('mealCategory').innerHTML = MEAL_CATEGORIES.map(c => `<option value="${c.id}">${c.label}</option>`).join('');
+
+function render() {
+  const totals = meals.reduce((acc, m) => ({
+    cal: acc.cal + (m.cal||0), prot: acc.prot + (m.prot||0), carb: acc.carb + (m.carb||0), fat: acc.fat + (m.fat||0)
+  }), {cal:0, prot:0, carb:0, fat:0});
+
+  document.getElementById('sum-cal').textContent = totals.cal;
+  document.getElementById('sum-prot').textContent = totals.prot;
+  document.getElementById('sum-carb').textContent = totals.carb;
+  document.getElementById('sum-fat').textContent = totals.fat;
+
+  document.getElementById('cal-bar').style.width = Math.min(100, Math.round(totals.cal/2400*100)) + '%';
+  document.getElementById('prot-bar').style.width = Math.min(100, Math.round(totals.prot/151*100)) + '%';
+
+  const html = MEAL_CATEGORIES.map(cat => {
+    const items = meals.filter(m => m.category === cat.id);
+    if (items.length === 0) return '';
+    return `
+      <div class="meal-cat">
+        <div class="meal-cat-header"><i class="ti ${cat.icon}" aria-hidden="true"></i> ${cat.label}</div>
+        ${items.map(m => `
+          <div class="meal-item">
+            <span class="meal-item-name">${m.name}</span>
+            <span class="meal-item-macros">
+              <span>${m.cal}kcal</span><span>P${m.prot}</span><span>C${m.carb}</span><span>G${m.fat}</span>
+              <span class="task-del" onclick="deleteMeal('${m.id}')">×</span>
+            </span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('meals-by-category').innerHTML = html || '<div class="empty-state">Sin comidas registradas aún hoy</div>';
+}
+
+async function addMeal() {
+  const name = document.getElementById('mealName').value.trim();
+  const cal = parseInt(document.getElementById('mealCal').value) || 0;
+  const prot = parseInt(document.getElementById('mealProt').value) || 0;
+  const carb = parseInt(document.getElementById('mealCarb').value) || 0;
+  const fat = parseInt(document.getElementById('mealFat').value) || 0;
+  const category = document.getElementById('mealCategory').value;
+  if (!name) return;
+
+  meals.push({ id: 'm'+Date.now(), name, cal, prot, carb, fat, category });
+  document.getElementById('mealName').value = '';
+  document.getElementById('mealCal').value = '';
+  document.getElementById('mealProt').value = '';
+  document.getElementById('mealCarb').value = '';
+  document.getElementById('mealFat').value = '';
+  render();
+  await jarvisSync('meals_' + todayKey(), meals);
+
+  const dayState = await jarvisLoad('day_' + todayKey(), {tasks:[],waterGlasses:0,caloriesConsumed:0});
+  dayState.caloriesConsumed = meals.reduce((s,m)=>s+(m.cal||0),0);
+  await jarvisSync('day_' + todayKey(), dayState);
+}
+
+async function deleteMeal(id) {
+  meals = meals.filter(m => m.id !== id);
+  render();
+  await jarvisSync('meals_' + todayKey(), meals);
+  const dayState = await jarvisLoad('day_' + todayKey(), {tasks:[],waterGlasses:0,caloriesConsumed:0});
+  dayState.caloriesConsumed = meals.reduce((s,m)=>s+(m.cal||0),0);
+  await jarvisSync('day_' + todayKey(), dayState);
+}
+
+(async function init() {
+  meals = await jarvisLoad('meals_' + todayKey(), []);
+  render();
+})();
+</script>
+</body>
+</html>

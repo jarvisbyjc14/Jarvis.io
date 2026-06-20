@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#050506">
+<title>Jarvis — Entreno</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="lock.js"></script>
+<script defer src="topbar.js"></script>
+</head>
+<body>
+
+<div class="container">
+  <div class="warn-box">
+    <div class="warn-title"><i class="ti ti-alert-triangle" aria-hidden="true"></i> Prohibidos — cervical y escoliosis</div>
+    <div id="forbidden-list"></div>
+  </div>
+
+  <div class="card" style="text-align:center">
+    <div class="ct" style="justify-content:center"><i class="ti ti-flame" aria-hidden="true"></i> Progreso de hoy</div>
+    <div class="gm-progress-row" style="justify-content:center">
+      <span class="gm-progress-num" id="exProgressNum">0</span>
+      <span class="gm-progress-total" id="exProgressTotal">/0</span>
+    </div>
+    <div class="ms" id="exProgressLabel">seleccioná el día que entrenás</div>
+  </div>
+
+  <div id="training-days"></div>
+</div>
+
+<script src="data.js"></script>
+<script src="sync.js"></script>
+<script>
+const todayKey = () => new Date().toISOString().split('T')[0];
+let exState = {};
+
+document.getElementById('forbidden-list').innerHTML = USER_PROFILE.forbiddenExercises.map(e => `<div class="warn-item">${e}</div>`).join('');
+
+const days = [
+  {key:'day1', ...TRAINING_PLAN.day1},
+  {key:'day2', ...TRAINING_PLAN.day2},
+  {key:'day3', ...TRAINING_PLAN.day3},
+  {key:'day4', ...TRAINING_PLAN.day4}
+];
+
+function render() {
+  document.getElementById('training-days').innerHTML = days.map(d => {
+    const checked = (exState[d.key] || []).length;
+    const total = d.exercises.length;
+    return `
+    <div class="card">
+      <div class="ct"><i class="ti ti-barbell" aria-hidden="true"></i> ${d.day} — ${d.title} <span class="badge bg-green" style="margin-left:auto">${checked}/${total}</span></div>
+      ${d.exercises.map((ex,i) => {
+        const isDone = (exState[d.key]||[]).includes(i);
+        return `
+        <div class="exer-block ${isDone?'done':''}">
+          <div class="exer-check ${isDone?'done':''}" onclick="toggleEx('${d.key}',${i})" role="checkbox" aria-checked="${isDone}" tabindex="0">
+            ${isDone?'<i class="ti ti-check" style="font-size:13px;color:#05140C" aria-hidden="true"></i>':''}
+          </div>
+          <div class="exer-name">${ex.name}</div>
+          <div class="exer-detail">${ex.detail}</div>
+          <div class="exer-why">${ex.why}</div>
+        </div>
+      `}).join('')}
+    </div>
+  `;
+  }).join('');
+
+  const totalChecked = Object.values(exState).reduce((s,arr)=>s+arr.length,0);
+  const totalAll = days.reduce((s,d)=>s+d.exercises.length,0);
+  document.getElementById('exProgressNum').textContent = totalChecked;
+  document.getElementById('exProgressTotal').textContent = '/' + totalAll;
+  document.getElementById('exProgressLabel').textContent = totalChecked === 0 ? 'aún no marcaste ejercicios hoy' : 'ejercicios completados hoy';
+}
+
+async function toggleEx(dayKey, i) {
+  if (!exState[dayKey]) exState[dayKey] = [];
+  const idx = exState[dayKey].indexOf(i);
+  if (idx === -1) exState[dayKey].push(i);
+  else exState[dayKey].splice(idx, 1);
+  render();
+  await jarvisSync('exercise_' + todayKey(), exState);
+}
+
+(async function init() {
+  exState = await jarvisLoad('exercise_' + todayKey(), {});
+  render();
+})();
+</script>
+</body>
+</html>

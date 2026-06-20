@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#050506">
+<title>Jarvis — Finanzas</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="lock.js"></script>
+<script defer src="topbar.js"></script>
+<style>
+.cycle-track{display:flex;gap:5px;margin:10px 0}
+.cycle-dot{flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,0.07)}
+.cycle-dot.filled{background:var(--success)}
+.cycle-dot.current{background:var(--warning)}
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div id="finance-content"></div>
+</div>
+
+<script src="data.js"></script>
+<script src="sync.js"></script>
+<script>
+const todayKey = () => new Date().toISOString().split('T')[0];
+let expenses = [];
+
+function getCurrentCycleMonth() {
+  const start = new Date(FINANCE_PROFILE.cycleStartDate);
+  const now = new Date();
+  const monthsDiff = (now.getFullYear() - start.getFullYear()) * 12 + (now.getMonth() - start.getMonth()) + 1;
+  return Math.max(1, Math.min(4, monthsDiff));
+}
+
+function render() {
+  const cycleMonth = getCurrentCycleMonth();
+  const isPeak = cycleMonth === 3;
+  const uniCost = isPeak ? 201 : 151;
+  const fixedTotal = 25 + 16 + uniCost + 12 + 50;
+  const savingsTarget = isPeak ? 30 : 50;
+  const remaining = FINANCE_PROFILE.monthlyIncome - fixedTotal - FINANCE_PROFILE.budgetFood - savingsTarget;
+
+  const monthExpenses = expenses.filter(e => e.month === todayKey().slice(0,7));
+  const spent = monthExpenses.reduce((s,e) => s+e.amount, 0);
+  const buffer = remaining - spent;
+
+  let track = '';
+  for (let i=1;i<=4;i++) track += `<div class="cycle-dot ${i<cycleMonth?'filled':i===cycleMonth?'current':''}"></div>`;
+
+  document.getElementById('finance-content').innerHTML = `
+    <div class="section-title">Estado financiero</div>
+    <div class="g2">
+      <div class="mc"><div class="ml">Ingreso</div><div class="mv">$${FINANCE_PROFILE.monthlyIncome}</div><div class="ms">mensual fijo</div></div>
+      <div class="mc"><div class="ml">Ciclo</div><div class="mv">${cycleMonth}<span style="font-size:13px;color:var(--text-tertiary)">/4</span></div><div class="ms">${isPeak?'mes pico':'mes normal'}</div></div>
+    </div>
+    <div class="card">
+      <div class="ct"><i class="ti ti-progress" aria-hidden="true"></i> Ciclo de deuda con primo</div>
+      <div class="cycle-track">${track}</div>
+      <div class="ms">Termina 11/10/2026 · $50/mes</div>
+    </div>
+    <div class="g2">
+      <div class="mc"><div class="ml">Gastos fijos</div><div class="mv">$${fixedTotal}</div><div class="ms">comprometido</div></div>
+      <div class="mc"><div class="ml">Buffer libre</div><div class="mv" style="color:${buffer>=0?'#6BE3A4':'#FF6B6B'}">$${buffer}</div><div class="ms">disponible</div></div>
+    </div>
+    <div class="card">
+      <div class="ct"><i class="ti ti-list" aria-hidden="true"></i> Gastos fijos este mes</div>
+      <div class="dr"><span>Agua</span><strong>$25</strong></div>
+      <div class="dr"><span>Línea telefónica</span><strong>$16</strong></div>
+      <div class="dr"><span>Universidad</span><strong>$${uniCost} ${isPeak?'(pico)':''}</strong></div>
+      <div class="dr"><span>YouTube Premium</span><strong>$12</strong></div>
+      <div class="dr"><span>Pago a primo</span><strong>$50</strong></div>
+      <div class="dr"><span>Comida e insumos</span><strong>$${FINANCE_PROFILE.budgetFood}</strong></div>
+      <div class="dr"><span>Meta de ahorro</span><strong>$${savingsTarget}</strong></div>
+    </div>
+    <div class="card">
+      <div class="ct"><i class="ti ti-receipt" aria-hidden="true"></i> Registrar gasto</div>
+      <div style="display:flex;gap:8px;margin-bottom:10px">
+        <input type="text" id="exp-name" placeholder="¿En qué gastaste?" style="flex:1;font-size:13px;border-radius:11px;padding:11px 14px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)">
+        <input type="number" id="exp-amount" placeholder="$" style="max-width:80px;font-size:13px;border-radius:11px;padding:11px 14px;border:1px solid rgba(255,255,255,0.10);background:rgba(255,255,255,0.03);color:var(--text-primary)">
+      </div>
+      <button class="btn-add" style="width:100%" onclick="addExpense()">+ Agregar gasto</button>
+    </div>
+    <div class="card">
+      <div class="ct"><i class="ti ti-history" aria-hidden="true"></i> Gastos de este mes — $${spent}</div>
+      ${monthExpenses.length === 0 ? '<div class="empty-state">Sin gastos registrados aún este mes</div>' : monthExpenses.map(e => `
+        <div class="dr">
+          <span>${e.name}</span>
+          <span style="display:flex;align-items:center;gap:10px"><strong>$${e.amount}</strong><span class="task-del" onclick="deleteExpense('${e.id}')">×</span></span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+async function addExpense() {
+  const name = document.getElementById('exp-name').value.trim();
+  const amount = parseFloat(document.getElementById('exp-amount').value);
+  if (!name || !amount || amount <= 0) return;
+  expenses.push({ id: Date.now().toString(), name, amount, month: todayKey().slice(0,7), date: todayKey() });
+  render();
+  await jarvisSync('expenses', expenses);
+}
+
+async function deleteExpense(id) {
+  expenses = expenses.filter(e => e.id !== id);
+  render();
+  await jarvisSync('expenses', expenses);
+}
+
+(async function init() {
+  expenses = await jarvisLoad('expenses', []);
+  render();
+})();
+</script>
+</body>
+</html>

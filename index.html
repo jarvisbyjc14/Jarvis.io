@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#050506">
+<title>Jarvis — Hoy</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="lock.js"></script>
+<script defer src="topbar.js"></script>
+</head>
+<body>
+
+<div class="jv-ticker" id="goalTicker" aria-live="polite" aria-atomic="true">
+  <span class="jv-ticker-dot"></span>
+  <span class="jv-ticker-label">METAS</span>
+  <div class="jv-ticker-stage" id="goalTickerStage"></div>
+  <span class="jv-ticker-meta" id="goalTickerMeta">0/0</span>
+</div>
+
+<div class="container">
+  <div class="card" style="text-align:center">
+    <div class="ring-wrap">
+      <div class="ring-box">
+        <svg class="ring-svg" width="148" height="148" viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="8"/>
+          <circle id="ringFill" cx="60" cy="60" r="52" fill="none" stroke="#FFD89E" stroke-width="8" stroke-linecap="round" style="transition:stroke-dashoffset .7s cubic-bezier(.22,1,.36,1), stroke .7s"/>
+        </svg>
+        <div class="ring-overlay">
+          <div class="ring-pct" id="ringPct">—</div>
+          <div class="ring-phase" id="ringPhase">SLEEPING</div>
+          <div class="ring-clock" id="ringClock">--:--</div>
+        </div>
+      </div>
+      <div class="ring-info">
+        <div class="ring-status" id="ringStatus">😴 Aún dormido</div>
+        <div class="ring-remaining" id="ringRemaining">—</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="g2">
+    <div class="mc"><div class="ml"><i class="ti ti-droplet" aria-hidden="true"></i> Agua</div><div class="mv" id="water-card">0/2.8L</div><div class="ms">meta diaria</div></div>
+    <div class="mc"><div class="ml"><i class="ti ti-flame" aria-hidden="true"></i> Calorías</div><div class="mv" id="cal-card">0/2400</div><div class="ms">consumidas hoy</div></div>
+  </div>
+
+  <div class="card">
+    <div class="ct"><i class="ti ti-droplet" aria-hidden="true"></i> Hidratación</div>
+    <div class="water-controls">
+      <button class="wbtn" onclick="adjWater(-1)" aria-label="quitar vaso">−</button>
+      <div><div class="wdisp" id="water-num">0</div><div class="wsub">vasos · 350ml</div></div>
+      <button class="wbtn" onclick="adjWater(1)" aria-label="agregar vaso">+</button>
+    </div>
+    <div class="pb"><div class="pf" id="water-bar" style="width:0%;background:#7BC3F0"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="section-title">To do list</div>
+    <div class="gm-progress-row">
+      <span class="gm-progress-num" id="gmProgressNum">0</span>
+      <span class="gm-progress-total" id="gmProgressTotal">/0</span>
+      <span class="gm-progress-label" id="gmProgressLabel">cargando</span>
+    </div>
+    <div class="gm-bar" id="gmBar"></div>
+    <div id="task-list"></div>
+    <div class="input-row">
+      <input type="text" id="taskInput" placeholder="Agregar tarea para hoy..." onkeydown="if(event.key==='Enter')addTask()">
+      <button class="btn-add" onclick="addTask()">+ Agregar</button>
+    </div>
+  </div>
+</div>
+
+<script src="data.js"></script>
+<script src="sync.js"></script>
+<script>
+const todayKey = () => new Date().toISOString().split('T')[0];
+let dayState = { tasks: DAILY_TASKS_TEMPLATE.map(t => ({...t, done:false})), waterGlasses: 0, caloriesConsumed: 0 };
+
+/* ===== TASK LIST + TICKER ===== */
+function renderTasks() {
+  const done = dayState.tasks.filter(t => t.done).length;
+  const total = dayState.tasks.length;
+  document.getElementById('gmProgressNum').textContent = done;
+  document.getElementById('gmProgressTotal').textContent = '/' + total;
+  document.getElementById('gmProgressLabel').textContent = total === 0 ? 'sin tareas' : done === total ? 'todo completo' : 'completado';
+
+  document.getElementById('gmBar').innerHTML = dayState.tasks.map(t => `<div class="gm-bar-seg ${t.done?'gm-bar-seg-done':''}"></div>`).join('');
+
+  const colors = {cervical:'bg-coral', hidratación:'bg-blue', nutrición:'bg-green', entreno:'bg-amber', hábitos:'bg-purple', finanzas:'bg-blue', descanso:'bg-purple'};
+  document.getElementById('task-list').innerHTML = dayState.tasks.map((t,i) => `
+    <div class="task-item ${t.done?'done':''}">
+      <div class="tck ${t.done?'done':''}" onclick="toggleTask(${i})" role="checkbox" aria-checked="${t.done}" tabindex="0">
+        ${t.done?'<i class="ti ti-check" style="font-size:13px;color:#05140C" aria-hidden="true"></i>':''}
+      </div>
+      <div class="tt ${t.done?'done':''}">${t.text}</div>
+      <span class="task-del" onclick="deleteTask(${i})">×</span>
+    </div>
+  `).join('');
+
+  renderTicker();
+}
+
+let tickerItems = [], tickerIdx = 0, tickerInterval;
+function renderTicker() {
+  const done = dayState.tasks.filter(t=>t.done).length;
+  const total = dayState.tasks.length;
+  document.getElementById('goalTickerMeta').textContent = done + '/' + total;
+
+  if (total === 0) tickerItems = [{status:'empty', text:'Sin tareas hoy — agregá una para arrancar.'}];
+  else if (done === total) tickerItems = [{status:'done', text:'✓ Todas las tareas completas — gran día.'}];
+  else tickerItems = dayState.tasks.filter(t=>!t.done).map(t => ({status:'pending', text:t.text}));
+
+  tickerIdx = 0;
+  tickTicker(true);
+  clearInterval(tickerInterval);
+  tickerInterval = setInterval(tickTicker, 5000);
+}
+
+function tickTicker(first) {
+  const stage = document.getElementById('goalTickerStage');
+  const item = tickerItems[tickerIdx % tickerItems.length];
+  const glyph = item.status === 'done' ? '✓' : item.status === 'pending' ? '○' : '·';
+  const newRow = document.createElement('div');
+  newRow.className = 'jv-ticker-row' + (first ? '' : ' entering');
+  newRow.innerHTML = `<span class="jv-ticker-status" data-status="${item.status}">${glyph}</span><span class="jv-ticker-text">${item.text}</span>`;
+  const oldRow = stage.querySelector('.jv-ticker-row');
+  if (oldRow && !first) {
+    oldRow.className = 'jv-ticker-row leaving';
+    setTimeout(() => oldRow.remove(), 460);
+  } else if (oldRow) {
+    oldRow.remove();
+  }
+  stage.appendChild(newRow);
+  tickerIdx++;
+}
+
+async function toggleTask(i) {
+  dayState.tasks[i].done = !dayState.tasks[i].done;
+  renderTasks();
+  await jarvisSync('day_' + todayKey(), dayState);
+}
+
+async function deleteTask(i) {
+  dayState.tasks.splice(i, 1);
+  renderTasks();
+  await jarvisSync('day_' + todayKey(), dayState);
+}
+
+async function addTask() {
+  const input = document.getElementById('taskInput');
+  const text = input.value.trim();
+  if (!text) return;
+  dayState.tasks.push({ id: 't' + Date.now(), text, category: 'hábitos', done: false });
+  input.value = '';
+  renderTasks();
+  await jarvisSync('day_' + todayKey(), dayState);
+}
+
+/* ===== WATER ===== */
+function renderWater() {
+  const liters = (dayState.waterGlasses * 0.35).toFixed(1);
+  document.getElementById('water-card').textContent = liters + '/2.8L';
+  document.getElementById('water-num').textContent = dayState.waterGlasses;
+  document.getElementById('water-bar').style.width = Math.min(100, Math.round((dayState.waterGlasses/8)*100)) + '%';
+  document.getElementById('cal-card').textContent = (dayState.caloriesConsumed || 0) + '/2400';
+}
+
+async function adjWater(d) {
+  dayState.waterGlasses = Math.max(0, Math.min(12, dayState.waterGlasses + d));
+  renderWater();
+  await jarvisSync('day_' + todayKey(), dayState);
+}
+
+/* ===== DAY RING (ciclo solar 8am-medianoche) ===== */
+const WAKE_HOUR = 8, SLEEP_HOUR = 24;
+const SUN_STOPS = [
+  [0,[255,216,158]],[12.5,[255,205,121]],[25,[255,227,143]],[37.5,[255,183,106]],
+  [50,[255,149,89]],[62.5,[243,111,79]],[75,[226,93,122]],[87.5,[123,91,176]],[100,[47,58,102]]
+];
+function interpColor(pct) {
+  for (let i=0;i<SUN_STOPS.length-1;i++){
+    const [p1,c1]=SUN_STOPS[i], [p2,c2]=SUN_STOPS[i+1];
+    if (pct>=p1 && pct<=p2) {
+      const t=(pct-p1)/(p2-p1);
+      const c=c1.map((v,idx)=>Math.round(v+(c2[idx]-v)*t));
+      return `rgb(${c[0]},${c[1]},${c[2]})`;
+    }
+  }
+  return 'rgb(47,58,102)';
+}
+function updateDayRing() {
+  const now = new Date();
+  const hours = now.getHours() + now.getMinutes()/60 + now.getSeconds()/3600;
+  const C = 2*Math.PI*52;
+  const ring = document.getElementById('ringFill');
+  const pctEl = document.getElementById('ringPct');
+  const phaseEl = document.getElementById('ringPhase');
+  const statusEl = document.getElementById('ringStatus');
+  const remEl = document.getElementById('ringRemaining');
+  const clockEl = document.getElementById('ringClock');
+
+  const h12 = now.getHours() % 12 || 12;
+  const ampm = now.getHours() < 12 ? 'AM' : 'PM';
+  clockEl.textContent = `${h12}:${String(now.getMinutes()).padStart(2,'0')} ${ampm}`;
+
+  if (hours < WAKE_HOUR) {
+    ring.setAttribute('stroke-dasharray', C);
+    ring.setAttribute('stroke-dashoffset', C);
+    ring.style.stroke = '#4D4B47';
+    pctEl.textContent = '—';
+    phaseEl.textContent = 'DURMIENDO';
+    statusEl.textContent = '😴 Aún dormido';
+    const mins = Math.round((WAKE_HOUR - hours) * 60);
+    remEl.textContent = `${Math.floor(mins/60)}h ${mins%60}m hasta despertar`;
+    return;
+  }
+
+  const pct = Math.min(100, (hours - WAKE_HOUR) / (SLEEP_HOUR - WAKE_HOUR) * 100);
+  const color = pct >= 100 ? '#E25D7A' : interpColor(pct);
+  ring.setAttribute('stroke-dasharray', C);
+  ring.setAttribute('stroke-dashoffset', C * (1 - pct/100));
+  ring.style.stroke = color;
+  pctEl.textContent = Math.round(pct) + '%';
+  pctEl.style.color = color;
+
+  let phase, status;
+  if (pct >= 100) { phase='FUERA DE HORA'; status='⚠️ Pasada la hora de dormir'; }
+  else if (pct < 25) { phase='MAÑANA'; status='☀️ Mañana — arranque fresco'; }
+  else if (pct < 50) { phase='MEDIODÍA'; status='⚡ Mediodía — seguí avanzando'; }
+  else if (pct < 75) { phase='TARDE'; status='🔥 Tarde — dale para adelante'; }
+  else if (pct < 90) { phase='NOCHE'; status='⏳ Noche — cerrá el día'; }
+  else { phase='HORA DE DORMIR'; status='🌙 Hora de dormir pronto'; }
+  phaseEl.textContent = phase;
+  statusEl.textContent = status;
+
+  if (pct >= 100) { remEl.textContent = '¡A dormir!'; }
+  else {
+    const remHours = (SLEEP_HOUR - hours);
+    const mins = Math.round(remHours * 60);
+    remEl.textContent = `${Math.floor(mins/60)}h ${mins%60}m de tiempo despierto`;
+  }
+}
+
+(async function init() {
+  const loaded = await jarvisLoad('day_' + todayKey(), dayState);
+  dayState = loaded;
+  renderTasks();
+  renderWater();
+  updateDayRing();
+  setInterval(updateDayRing, 60000);
+})();
+</script>
+</body>
+</html>
